@@ -1,0 +1,61 @@
+{
+  "name": "licitaflow",
+  "version": "0.1.0",
+  "description": "Sistema Universal de Gestión de Licitaciones",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "start": "electron .",
+    "launch": "electron .",
+    "desktop": "npm run build && electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder",
+    "postinstall": "electron-builder install-app-deps"
+  },
+  "keywords": ["licitaciones", "expedientes", "saas"],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^29.0.0",
+    "electron-builder": "^24.9.1",
+    "electron-vite": "^2.1.0",
+    "vite": "^5.0.0"
+  },
+  "dependencies": {
+    "sql.js": "^1.12.0",
+    "docxtemplater": "^3.49.0",
+    "exceljs": "^4.4.0",
+    "pdf-lib": "^1.17.1",
+    "pizzip": "^3.1.6"
+  },
+  "build": {
+    "appId": "com.licitaflow.app",
+    "productName": "LicitaFlow",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "out/**/*",
+      "database/**/*"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "resources/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "resources/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources"
+      }
+    ]
+  }
+}
