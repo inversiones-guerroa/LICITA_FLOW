@@ -1,4 +1,25 @@
-node_modules
-out
-dist
-.kiro
+node_modules/
+out/
+dist/
+.kiro/
+
+# Datos locales del usuario (no se comparten)
+*.db
+*.db-journal
+
+# Archivos de fix temporales
+fix.js
+fix2.js
+backend_architecture.md
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+.vscode/
+.idea/

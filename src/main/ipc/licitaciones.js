@@ -39,6 +39,7 @@ function registerLicitacionesHandlers({ db }) {
     const fecha_inicio = data?.fecha_inicio || null
     const fecha_entrega = data?.fecha_entrega || null
     const notas = data?.notas || ''
+    const numero_contratacion = data?.numero_contratacion || ''
 
     if (!nombre) throw new Error('El nombre de la licitación es obligatorio.')
     if (!enteId) throw new Error('Debes seleccionar un ente contratante válido.')
@@ -48,9 +49,9 @@ function registerLicitacionesHandlers({ db }) {
 
     try {
       const result = db.prepare(`
-        INSERT INTO licitaciones (nombre, descripcion, ente_id, fecha_inicio, fecha_entrega, notas)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(nombre, descripcion, enteId, fecha_inicio || null, fecha_entrega || null, notas)
+        INSERT INTO licitaciones (nombre, descripcion, ente_id, fecha_inicio, fecha_entrega, notas, numero_contratacion)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(nombre, descripcion, enteId, fecha_inicio || null, fecha_entrega || null, notas, numero_contratacion)
 
       let id = Number(result.lastInsertRowid)
 
@@ -78,14 +79,14 @@ function registerLicitacionesHandlers({ db }) {
   })
 
   ipcMain.handle('licitaciones:update', (_, id, data) => {
-    const { nombre, descripcion, fecha_inicio, fecha_entrega, estado, notas } = data
+    const { nombre, descripcion, fecha_inicio, fecha_entrega, estado, notas, numero_contratacion } = data
     db.prepare(`
       UPDATE licitaciones SET
         nombre = ?, descripcion = ?, fecha_inicio = ?, fecha_entrega = ?,
-        estado = ?, notas = ?, updated_at = CURRENT_TIMESTAMP
+        estado = ?, notas = ?, numero_contratacion = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(nombre, descripcion || '', fecha_inicio || null, fecha_entrega || null,
-      estado || 'en_proceso', notas || '', id)
+      estado || 'en_proceso', notas || '', numero_contratacion || '', id)
     return { success: true }
   })
 

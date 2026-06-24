@@ -2,7 +2,7 @@
 export async function renderNuevaLicitacion(container, params = {}) {
   let wizardState = {
     step: 1,
-    licitacion: { nombre: '', descripcion: '', ente_id: null, fecha_inicio: '', fecha_entrega: '', notas: '' },
+    licitacion: { nombre: '', descripcion: '', ente_id: null, fecha_inicio: '', fecha_entrega: '', notas: '', numero_contratacion: '' },
     enteNombre: '',
     itemsSeleccionados: [],
     itemsOrdenados: [],
@@ -85,16 +85,21 @@ export async function renderNuevaLicitacion(container, params = {}) {
             placeholder="Ej: Transporte de Subestaciones Eléctricas 2026" />
         </div>
         <div class="form-group">
+          <label>Número de Contratación</label>
+          <input type="text" id="s1-numero-contratacion" value="${s.numero_contratacion || ''}"
+            placeholder="Ej: NC-2026-001 (Opcional)" />
+        </div>
+        <div class="form-group">
           <label>Descripción (opcional)</label>
           <textarea id="s1-desc" rows="2" placeholder="Detalles adicionales del proceso...">${s.descripcion}</textarea>
         </div>
         <div class="form-grid">
           <div class="form-group">
-            <label>Fecha de Inicio</label>
+            <label>Fecha de Elaboración</label>
             <input type="date" id="s1-inicio" value="${s.fecha_inicio}" />
           </div>
           <div class="form-group">
-            <label>Fecha Límite de Entrega</label>
+            <label>Fecha de Charla Aclaratoria</label>
             <input type="date" id="s1-entrega" value="${s.fecha_entrega}" />
           </div>
         </div>
@@ -116,6 +121,7 @@ export async function renderNuevaLicitacion(container, params = {}) {
       descripcion: document.getElementById('s1-desc')?.value || '',
       fecha_inicio: document.getElementById('s1-inicio')?.value || '',
       fecha_entrega: document.getElementById('s1-entrega')?.value || '',
+      numero_contratacion: document.getElementById('s1-numero-contratacion')?.value || '',
       notas: wizardState.licitacion.notas || '',
     }
     return true
@@ -224,14 +230,141 @@ export async function renderNuevaLicitacion(container, params = {}) {
     }
 
     const plantillaDetails = await Promise.all(
-      plantillasItems.map(item => window.api.plantillas.get(item.referencia_id))
+      plantillasItems.map(async item => {
+        const p = await window.api.plantillas.get(item.referencia_id)
+        let mappings = []
+        let paragraphs = []
+        if (p) {
+          if (p.tipo === 'excel') {
+            mappings = await window.api.plantillas.getMappings(p.id)
+          } else if (p.tipo === 'word') {
+            const pData = await window.api.plantillas.getParagraphs(p.id)
+            if (pData.success) {
+              paragraphs = pData.paragraphs
+            }
+          }
+        }
+        return { p, mappings, paragraphs }
+      })
     )
 
-    let formsHtml = ''
-    plantillaDetails.forEach((p, idx) => {
+    let formsHtml = `
+      <style>
+        .doc-paragraph { min-height: 1.5em; margin-bottom: 8px; padding: 4px; border: 1px dashed transparent; }
+        .doc-paragraph:hover { border-color: #ccc; background: #fafafa; }
+        .doc-paragraph:focus { border-color: #007bff; outline: none; background: #fff; }
+      </style>
+    `
+
+    plantillaDetails.forEach(({ p, mappings, paragraphs }, detailIdx) => {
       if (!p) return
-      const campos = JSON.parse(p.campos_json || '[]')
+      
       const itemIdx = wizardState.itemsSeleccionados.findIndex(i => i.referencia_id === Number(p.id))
+      const savedData = wizardState.itemsSeleccionados[itemIdx]?.datos_json || {}
+      
+      let fieldsHtml = ''
+      
+      if (p.tipo === 'excel') {
+        if (mappings.length === 0) {
+          fieldsHtml = `<p style="color:var(--text-muted);font-size:13px">No hay celdas mapeadas para este archivo Excel.</p>`
+        } else {
+          fieldsHtml = `<div class="form-grid">`
+          mappings.forEach(m => {
+            if (m.tipo_mapeo === 'excel_cell') {
+              const savedVal = savedData[m.identificador_clave] || ''
+              fieldsHtml += `
+                <div class="form-group">
+                  <label>Celda ${m.etiqueta_celda} (${m.identificador_clave})</label>
+                  <input type="text" class="campo-input" 
+                    data-item="${itemIdx}" data-key="${m.identificador_clave}"
+                    value="${savedVal}"
+                    placeholder="Valor para ${m.identificador_clave}" />
+                </div>
+              `
+            }
+          })
+          fieldsHtml += `</div>`
+        }
+      } else {
+        // Word or HTML
+        const keysToIgnore = new Set([
+          'empresa.razon_social', 'empresa.rif', 'empresa.direccion', 'empresa.ciudad', 'empresa.telefono', 'empresa.email',
+          'empresa.representante_legal', 'empresa.cargo_representante', 'empresa.representante_cedula',
+          'empresa.registro_mercantil', 'empresa.registro_numero', 'empresa.registro_tomo', 'empresa.registro_expediente',
+          'empresa.registro_folios', 'empresa.registro_fecha', 'empresa.registro_circunscripcion', 'empresa.registro_clausula',
+          'empresa.modificaciones_estatutarias', 'empresa.contribuyente_especial', 'empresa.nil', 'empresa.afiliacion_patronal',
+          'empresa.domicilio',
+          
+          'representante.nombre_completo', 'representante.apellidos', 'representante.cedula', 'representante.cargo', 'representante.nacionalidad',
+          'representante.estado_civil', 'representante.profesion', 'representante.domicilio',
+          
+          'licitacion.numero_proceso', 'licitacion.fecha_actual_texto', 'licitacion.objeto_servicio', 'licitacion.ciudad_firma',
+          'licitacion.fecha_elaboracion', 'licitacion.fecha_charla', 'licitacion.fecha_charla_aclaratoria', 'licitacion.numero_contratacion',
+          
+          'nombre_empresa', 'empresa_nombre', 'razon_social',
+          'rif', 'rif_empresa', 'empresa_rif',
+          'direccion', 'direccion_empresa',
+          'ciudad', 'ciudad_empresa',
+          'telefono', 'telefono_empresa',
+          'email', 'email_empresa',
+          'representante_legal', 'representante', 'representante_empresa', 'representante_apellidos',
+          'cargo_representante', 'cargo',
+          'registro_mercantil', 'registro',
+          'nombre_proceso', 'nombre_ente', 'fecha_actual',
+          'fecha_elaboracion', 'fecha_charla', 'fecha_charla_aclaratoria', 'numero_contratacion',
+          '_hoja_membretada_path'
+        ])
+
+        const campos = JSON.parse(p.campos_json || '[]').filter(c => {
+          const k = String(c.key || '').toLowerCase().trim()
+          return !keysToIgnore.has(k)
+        })
+
+        if (campos.length > 0) {
+          fieldsHtml = `<div class="form-grid">`
+          campos.forEach(campo => {
+            const savedVal = savedData[campo.key] || campo.default || ''
+            fieldsHtml += `
+              <div class="form-group">
+                <label>${campo.label}${campo.requerido ? ' *' : ''}</label>
+                ${campo.tipo === 'textarea' 
+                  ? `<textarea class="campo-input" data-item="${itemIdx}" data-key="${campo.key}" rows="3">${savedVal}</textarea>`
+                  : `<input type="${campo.tipo || 'text'}" class="campo-input" 
+                      data-item="${itemIdx}" data-key="${campo.key}"
+                      value="${savedVal}"
+                      placeholder="${campo.label}" />`
+                }
+              </div>
+            `
+          })
+          fieldsHtml += `</div>`
+        } else {
+          fieldsHtml = `<p style="color:var(--text-muted);font-size:13px">Este formato no requiere campos dinámicos personalizados adicionales.</p>`
+        }
+      }
+
+      let editorHtml = ''
+      if (p.tipo === 'word' && paragraphs.length > 0) {
+        const customParagraphs = savedData.custom_paragraphs || paragraphs.map(pg => pg.text)
+        
+        const paragraphsHtml = customParagraphs.map((txt, i) => {
+          return `<div class="doc-paragraph" contenteditable="true" data-item="${itemIdx}" data-pindex="${i}">${escapeAttr(txt)}</div>`
+        }).join('')
+        
+        editorHtml = `
+          <div style="margin-top:20px;border-top:1px solid var(--border);padding-top:16px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <label style="margin:0;font-weight:600">Edición en línea del Documento Word</label>
+              <button class="btn btn-secondary btn-sm" onclick="const ed = this.parentElement.nextElementSibling; ed.style.display = ed.style.display === 'none' ? 'block' : 'none'">Mostrar / Ocultar Editor</button>
+            </div>
+            <div class="word-editor-container" style="margin-top:10px;width:100%">
+              <div class="word-editor" style="background:#fff;color:#000;padding:24px;border:1px solid #ccc;border-radius:4px;max-height:400px;overflow-y:auto;font-family:'Times New Roman',serif;font-size:12pt;box-shadow:inset 0 1px 3px rgba(0,0,0,0.1)">
+                ${paragraphsHtml}
+              </div>
+            </div>
+          </div>
+        `
+      }
 
       formsHtml += `
         <div class="card" style="margin-bottom:16px">
@@ -239,33 +372,14 @@ export async function renderNuevaLicitacion(container, params = {}) {
             <code style="color:var(--brand-light);font-size:12px;background:var(--brand-glow);padding:2px 8px;border-radius:4px;margin-right:8px">${p.codigo || ''}</code>
             ${p.nombre}
           </h3>
-          ${campos.length === 0
-            ? `<p style="color:var(--text-muted);font-size:13px">Este formato no tiene campos dinámicos configurados. Se generará automáticamente con los datos de la empresa.</p>`
-            : `<div class="form-grid">
-                ${campos.map(campo => {
-                  const savedVal = wizardState.itemsSeleccionados[itemIdx]?.datos_json?.[campo.key] || campo.default || ''
-                  return `
-                    <div class="form-group">
-                      <label>${campo.label}${campo.requerido ? ' *' : ''}</label>
-                      ${campo.tipo === 'textarea' 
-                        ? `<textarea class="campo-input" data-item="${itemIdx}" data-key="${campo.key}" rows="3">${savedVal}</textarea>`
-                        : `<input type="${campo.tipo || 'text'}" class="campo-input" 
-                            data-item="${itemIdx}" data-key="${campo.key}"
-                            value="${savedVal}"
-                            placeholder="${campo.label}" />`
-                      }
-                    </div>
-                  `
-                }).join('')}
-              </div>`
-          }
+          ${fieldsHtml}
+          ${editorHtml}
         </div>
       `
     })
 
     document.getElementById('step-content').innerHTML = formsHtml || `<p>Sin formatos para llenar.</p>`
 
-    // Bind inputs to state
     document.querySelectorAll('.campo-input').forEach(input => {
       input.addEventListener('input', (e) => {
         const itemIdx = Number(e.target.dataset.item)
@@ -274,6 +388,21 @@ export async function renderNuevaLicitacion(container, params = {}) {
           wizardState.itemsSeleccionados[itemIdx].datos_json = {}
         }
         wizardState.itemsSeleccionados[itemIdx].datos_json[key] = e.target.value
+      })
+    })
+
+    document.querySelectorAll('.doc-paragraph').forEach(pEl => {
+      pEl.addEventListener('input', (e) => {
+        const itemIdx = Number(e.target.dataset.item)
+        const pIndex = Number(e.target.dataset.pindex)
+        if (!wizardState.itemsSeleccionados[itemIdx].datos_json) {
+          wizardState.itemsSeleccionados[itemIdx].datos_json = {}
+        }
+        if (!wizardState.itemsSeleccionados[itemIdx].datos_json.custom_paragraphs) {
+          const allParas = e.target.parentElement.querySelectorAll('.doc-paragraph')
+          wizardState.itemsSeleccionados[itemIdx].datos_json.custom_paragraphs = Array.from(allParas).map(el => el.textContent)
+        }
+        wizardState.itemsSeleccionados[itemIdx].datos_json.custom_paragraphs[pIndex] = e.target.textContent
       })
     })
   }
@@ -444,14 +573,16 @@ export async function renderNuevaLicitacion(container, params = {}) {
         </div>
         <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
           <button class="btn btn-primary" id="btn-ver-preview">👁️ Ver vista previa / Imprimir</button>
-          <button class="btn btn-success" onclick="window.api.shell.openFolder('${genResult.carpeta.replace(/\\/g, '\\\\')}')">
-            📂 Abrir Carpeta del Expediente
+          ${genResult.zipPath ? `
+            <button class="btn btn-success" onclick="window.api.shell.openFile('${genResult.zipPath.replace(/\\/g, '\\\\')}')">
+              📦 Abrir Archivo ZIP
+            </button>
+          ` : ''}
+          <button class="btn btn-secondary" onclick="window.api.shell.openFolder('${genResult.carpeta.replace(/\\/g, '\\\\')}')">
+            📂 Abrir Carpeta
           </button>
-          <button class="btn btn-primary" onclick="window.router.navigate('licitaciones')">
-            Ver Mis Licitaciones
-          </button>
-          <button class="btn btn-secondary" onclick="window.router.navigate('nueva-licitacion')">
-            Nueva Licitación
+          <button class="btn btn-secondary" onclick="window.router.navigate('licitaciones')">
+            Mis Licitaciones
           </button>
         </div>
       `

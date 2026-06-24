@@ -6,6 +6,8 @@ import PizZip from 'pizzip'
 import Docxtemplater from 'docxtemplater'
 import ExcelJS from 'exceljs'
 import { PDFDocument } from 'pdf-lib'
+import { getMissingFields, saveVariablesToHistory } from '../services/mappingService.js'
+import { generateZipPackage, applyLetterhead } from '../services/docxGeneratorService.js'
 
 function registerGeneradorHandlers({ db, dirs }) {
   ipcMain.handle('generador:run', async (event, licitacionId) => {
@@ -96,8 +98,52 @@ function registerGeneradorHandlers({ db, dirs }) {
         unificadoPath,
       })
 
+      // 4.6. Guardar variables de plantillas en el historial para futuras propuestas
+      items.forEach(item => {
+        if (item.tipo === 'plantilla') {
+          try {
+            const data = typeof item.datos_json === 'string' ? JSON.parse(item.datos_json) : item.datos_json || {}
+            saveVariablesToHistory(db, data)
+          } catch (e) {
+            console.error('[Generador] Error guardando historial de variables:', e)
+          }
+        }
+      })
+
+      // 4.9. Generar ZIP automáticamente en lote
+      sendProgress('Empaquetando expediente en ZIP...', 96)
+      let zipPath = ''
+      try {
+        const filesToZip = items
+          .filter(item => item.generado === 1 && item.archivo_generado_path && fs.existsSync(item.archivo_generado_path))
+          .map((item, idx) => {
+            const numVal = String(idx + 1).padStart(2, '0')
+            const ext = path.extname(item.archivo_generado_path)
+            const name = `${numVal}_${item.nombre.replace(/[<>:"/\\|?*]/g, '_')}${ext}`
+            return {
+              name,
+              path: item.archivo_generado_path
+            }
+          })
+        
+        if (fs.existsSync(indiceDestino)) {
+          filesToZip.unshift({
+            name: '00_INDICE.html',
+            path: indiceDestino
+          })
+        }
+
+        if (filesToZip.length > 0) {
+          const zipName = `Expediente_${licitacion.nombre.replace(/[<>:"/\\|?*]/g, '_')}.zip`.substring(0, 100)
+          zipPath = path.join(expedienteDir, zipName)
+          await generateZipPackage(filesToZip, zipPath)
+        }
+      } catch (err) {
+        console.error('[Generador] Error creando ZIP automático:', err)
+      }
+
       // 5. Actualizar rutas en DB
-      sendProgress('Guardando registro...', 95)
+      sendProgress('Guardando registro...', 98)
       db.prepare(`
         UPDATE licitaciones SET 
           carpeta_output_path = ?, pdf_unificado_path = ?, updated_at = CURRENT_TIMESTAMP
@@ -110,6 +156,7 @@ function registerGeneradorHandlers({ db, dirs }) {
         success: true,
         carpeta: expedienteDir,
         unificado: unificadoPath,
+        zipPath: zipPath,
         archivos: archivosGenerados,
         indice: indiceDestino,
         previewHtml: previewPath,
@@ -118,6 +165,56 @@ function registerGeneradorHandlers({ db, dirs }) {
 
     } catch (error) {
       console.error('[Generador] Error:', error)
+      return { success: false, error: error.message }
+    }
+  })
+
+  // Obtener mapping inteligente para las plantillas seleccionadas
+  ipcMain.handle('generador:mapping', async (_, plantillaIds) => {
+    try {
+      return await getMissingFields(db, plantillaIds)
+    } catch (error) {
+      console.error('[Generador IPC] Error en generador:mapping:', error)
+      throw error
+    }
+  })
+
+  // Generar empaquetado ZIP de los archivos del expediente
+  ipcMain.handle('generador:zip', async (_, licitacionId) => {
+    try {
+      const licitacion = db.prepare('SELECT * FROM licitaciones WHERE id = ?').get(licitacionId)
+      if (!licitacion) throw new Error('Licitación no encontrada')
+
+      const items = db.prepare(`
+        SELECT * FROM licitacion_items 
+        WHERE licitacion_id = ? AND incluido = 1 
+        ORDER BY orden
+      `).all(licitacionId)
+
+      const filesToZip = items
+        .filter(item => item.generado === 1 && item.archivo_generado_path && fs.existsSync(item.archivo_generado_path))
+        .map((item, idx) => {
+          const num = String(idx + 1).padStart(2, '0')
+          const ext = path.extname(item.archivo_generado_path)
+          const name = `${num}_${item.nombre.replace(/[<>:"/\\|?*]/g, '_')}${ext}`
+          return {
+            name,
+            path: item.archivo_generado_path
+          }
+        })
+
+      if (filesToZip.length === 0) {
+        throw new Error('No hay archivos generados para empaquetar en ZIP')
+      }
+
+      const zipName = `Expediente_${licitacion.nombre.replace(/[<>:"/\\|?*]/g, '_')}.zip`.substring(0, 100)
+      const zipPath = path.join(licitacion.carpeta_output_path || dirs.EXPEDIENTES_DIR, zipName)
+
+      await generateZipPackage(filesToZip, zipPath)
+
+      return { success: true, zipPath }
+    } catch (error) {
+      console.error('[Generador IPC] Error en generador:zip:', error)
       return { success: false, error: error.message }
     }
   })
@@ -143,8 +240,94 @@ async function procesarPlantilla(item, num, expedienteDir, db, empresa, licitaci
 
   const datos = typeof item.datos_json === 'string' ? JSON.parse(item.datos_json) : item.datos_json || {}
 
-  // Variables del sistema disponibles en todos los formatos
+  // Estructura del Merge State (Fusión del Perfil Global)
+  const mergeState = {
+    empresa: {
+      razon_social: empresa.nombre || '',
+      rif: empresa.rif || '',
+      direccion: empresa.direccion || '',
+      ciudad: empresa.ciudad || '',
+      telefono: empresa.telefono || '',
+      email: empresa.email || '',
+      representante_legal: empresa.representante_legal || '',
+      cargo_representante: empresa.cargo_representante || '',
+      representante_cedula: empresa.representante_cedula || '',
+      registro_mercantil: empresa.registro_mercantil || '',
+      registro_numero: empresa.registro_numero || '',
+      registro_tomo: empresa.registro_tomo || '',
+      registro_expediente: empresa.registro_expediente || '',
+      registro_folios: empresa.registro_folios || '',
+      registro_fecha: empresa.registro_fecha || '',
+      registro_circunscripcion: empresa.registro_circunscripcion || '',
+      registro_clausula: empresa.registro_clausula || '',
+      modificaciones_estatutarias: empresa.modificaciones_estatutarias || '',
+      contribuyente_especial: empresa.contribuyente_especial || '',
+      nil: empresa.nil || '',
+      afiliacion_patronal: empresa.afiliacion_patronal || '',
+      domicilio: empresa.direccion || '' // Alias solicitado
+    },
+    representante: {
+      nombre_completo: empresa.representante_legal || '',
+      apellidos: empresa.representante_apellidos || '',
+      cedula: empresa.representante_cedula || '',
+      cargo: empresa.cargo_representante || '',
+      nacionalidad: empresa.representante_nacionalidad || '',
+      estado_civil: empresa.representante_estado_civil || '',
+      profesion: empresa.representante_profesion || '',
+      domicilio: empresa.representante_domicilio || empresa.direccion || ''
+    },
+    licitacion: {
+      numero_proceso: licitacion.nombre || '',
+      nombre: licitacion.nombre || '',
+      nombre_proceso: licitacion.nombre || '',
+      nombre_licitacion: licitacion.nombre || '',
+      fecha_actual_texto: dateToLegalText(new Date()),
+      objeto_servicio: licitacion.descripcion || '',
+      ciudad_firma: empresa.ciudad || '',
+      fecha_elaboracion: licitacion.fecha_inicio || '',
+      fecha_charla: licitacion.fecha_entrega || '',
+      fecha_charla_aclaratoria: licitacion.fecha_entrega || '',
+      numero_contratacion: licitacion.numero_contratacion || ''
+    }
+  }
+
+  // Combinar estructura anidada, plana para retrocompatibilidad, y datos dinámicos
   const variables = {
+    ...mergeState,
+    
+    // Nombres planos con punto para que docxtemplater los encuentre directo
+    'empresa.razon_social': empresa.nombre || '',
+    'empresa.rif': empresa.rif || '',
+    'empresa.direccion': empresa.direccion || '',
+    'empresa.ciudad': empresa.ciudad || '',
+    'empresa.registro_mercantil': empresa.registro_mercantil || '',
+    'empresa.registro_numero': empresa.registro_numero || '',
+    'empresa.registro_tomo': empresa.registro_tomo || '',
+    'empresa.registro_fecha': empresa.registro_fecha || '',
+    'empresa.registro_clausula': empresa.registro_clausula || '',
+    
+    'representante.nombre_completo': empresa.representante_legal || '',
+    'representante.apellidos': empresa.representante_apellidos || '',
+    'representante.cedula': empresa.representante_cedula || '',
+    'representante.cargo': empresa.cargo_representante || '',
+    'representante.nacionalidad': empresa.representante_nacionalidad || '',
+    'representante.estado_civil': empresa.representante_estado_civil || '',
+    'representante.profesion': empresa.representante_profesion || '',
+    'representante.domicilio': empresa.representante_domicilio || empresa.direccion || '',
+
+    'licitacion.numero_proceso': licitacion.nombre || '',
+    'licitacion.nombre': licitacion.nombre || '',
+    'licitacion.nombre_proceso': licitacion.nombre || '',
+    'licitacion.nombre_licitacion': licitacion.nombre || '',
+    'licitacion.fecha_actual_texto': dateToLegalText(new Date()),
+    'licitacion.objeto_servicio': licitacion.descripcion || '',
+    'licitacion.ciudad_firma': empresa.ciudad || '',
+    'licitacion.fecha_elaboracion': licitacion.fecha_inicio || '',
+    'licitacion.fecha_charla': licitacion.fecha_entrega || '',
+    'licitacion.fecha_charla_aclaratoria': licitacion.fecha_entrega || '',
+    'licitacion.numero_contratacion': licitacion.numero_contratacion || '',
+
+    // Variables planas heredadas (Legacy)
     nombre_empresa: empresa.nombre || '',
     rif: empresa.rif || '',
     direccion: empresa.direccion || '',
@@ -152,20 +335,30 @@ async function procesarPlantilla(item, num, expedienteDir, db, empresa, licitaci
     telefono: empresa.telefono || '',
     email: empresa.email || '',
     representante_legal: empresa.representante_legal || '',
+    representante_apellidos: empresa.representante_apellidos || '',
     cargo_representante: empresa.cargo_representante || '',
     registro_mercantil: empresa.registro_mercantil || '',
     nombre_proceso: licitacion.nombre || '',
+    nombre_licitacion: licitacion.nombre || '',
     nombre_ente: licitacion.ente_nombre || '',
     fecha_actual: new Date().toLocaleDateString('es-VE', { day:'2-digit', month:'2-digit', year:'numeric' }),
+    fecha_elaboracion: licitacion.fecha_inicio || '',
+    fecha_charla: licitacion.fecha_entrega || '',
+    fecha_charla_aclaratoria: licitacion.fecha_entrega || '',
+    numero_contratacion: licitacion.numero_contratacion || '',
+    
+    // Ruta de membretada (uso interno, no se inyecta en el documento)
+    _hoja_membretada_path: empresa.hoja_membretada_path || '',
+    
     ...datos
   }
 
   if (plantilla.tipo === 'html') {
     return await procesarPlantillaHtml(plantilla, variables, num, expedienteDir, item.nombre)
   } else if (plantilla.tipo === 'word') {
-    return await procesarPlantillaWord(plantilla, variables, num, expedienteDir, item.nombre)
+    return await procesarPlantillaWord(plantilla, variables, num, expedienteDir, item.nombre, datos)
   } else if (plantilla.tipo === 'excel') {
-    return await procesarPlantillaExcel(plantilla, variables, num, expedienteDir, item.nombre)
+    return await procesarPlantillaExcel(plantilla, variables, num, expedienteDir, item.nombre, db)
   }
 
   return null
@@ -193,18 +386,33 @@ async function procesarPlantillaHtml(plantilla, variables, num, expedienteDir, n
   return destPath
 }
 
-async function procesarPlantillaWord(plantilla, variables, num, expedienteDir, nombre) {
+async function procesarPlantillaWord(plantilla, variables, num, expedienteDir, nombre, datosItem) {
   try {
     const content = fs.readFileSync(plantilla.archivo_plantilla_path, 'binary')
     const zip = new PizZip(content)
+
+    // Si el usuario realizó modificaciones inline a los párrafos, las inyectamos primero en el XML
+    if (datosItem && Array.isArray(datosItem.custom_paragraphs)) {
+      console.log(`[Generador] Inyectando párrafos editados inline en el XML para: ${nombre}`)
+      let docXml = zip.files['word/document.xml'].asText()
+      docXml = updateParagraphsInXml(docXml, datosItem.custom_paragraphs)
+      zip.file('word/document.xml', docXml)
+    }
+
     const doc = new Docxtemplater(zip, {
       paragraphLoop: true,
       linebreaks: true,
-      delimiters: { start: '{{', end: '}}' }
+      delimiters: { start: '{{', end: '}}' },
+      nullGetter() { return ""; }
     })
 
     doc.render(variables)
-    const buf = doc.getZip().generate({ type: 'nodebuffer' })
+    let buf = doc.getZip().generate({ type: 'nodebuffer' })
+
+    // Aplicar hoja membretada si existe
+    if (variables?.empresa && variables._hoja_membretada_path) {
+      buf = applyLetterhead(buf, variables._hoja_membretada_path)
+    }
 
     const destNombre = `${num}_${sanitizeFolderName(nombre)}.docx`
     const destPath = path.join(expedienteDir, destNombre)
@@ -216,17 +424,34 @@ async function procesarPlantillaWord(plantilla, variables, num, expedienteDir, n
   }
 }
 
-async function procesarPlantillaExcel(plantilla, variables, num, expedienteDir, nombre) {
+async function procesarPlantillaExcel(plantilla, variables, num, expedienteDir, nombre, db) {
   try {
     const workbook = new ExcelJS.Workbook()
     await workbook.xlsx.readFile(plantilla.archivo_plantilla_path)
 
     const campos = JSON.parse(plantilla.campos_json || '[]')
+    const mappings = db.prepare('SELECT * FROM plantilla_mapeos WHERE plantilla_id = ?').all(plantilla.id)
 
     workbook.eachSheet((sheet) => {
+      // Inyectar usando la estructura campos_json heredada
       campos.forEach(campo => {
         if (campo.celda && variables[campo.key] !== undefined) {
-          sheet.getCell(campo.celda).value = variables[campo.key] || ''
+          let val = variables[campo.key]
+          if (campo.tipo === 'number' && val !== '') {
+            const n = Number(val)
+            if (!isNaN(n)) val = n
+          }
+          sheet.getCell(campo.celda).value = val
+        }
+      })
+
+      // Inyectar usando la tabla plantilla_mapeos
+      mappings.forEach(m => {
+        if (m.tipo_mapeo === 'excel_cell' && m.etiqueta_celda && variables[m.identificador_clave] !== undefined) {
+          let val = variables[m.identificador_clave]
+          const n = Number(val)
+          if (val !== '' && !isNaN(n)) val = n
+          sheet.getCell(m.etiqueta_celda).value = val
         }
       })
     })
@@ -508,6 +733,57 @@ function generarHtmlPreviewExpediente({ licitacion, empresa, items, archivos, ex
   const destPath = path.join(expedienteDir, 'PREVIEW_EXPEDIENTE.html')
   fs.writeFileSync(destPath, html, 'utf-8')
   return destPath
+}
+
+function dateToLegalText(date = new Date()) {
+  const months = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+  ];
+  const day = date.getDate();
+  const month = months[date.getMonth()];
+  const year = date.getFullYear();
+  
+  const dayText = day === 1 ? 'un (1) día' : `${day} días`;
+  return `${dayText} del mes de ${month} de ${year}`;
+}
+
+function updateParagraphsInXml(xml, customParagraphs) {
+  const pRegex = /(<w:p\b[^>]*>)([\s\S]*?)(<\/w:p>)/g
+  let pIndex = 0
+  
+  return xml.replace(pRegex, (match, pStart, pContent, pEnd) => {
+    if (pIndex >= customParagraphs.length) {
+      return match
+    }
+    
+    if (!pContent.includes('<w:t')) {
+      return match
+    }
+    
+    const newText = customParagraphs[pIndex]
+    pIndex++
+    
+    const pPrMatch = pContent.match(/<w:pPr\b[\s\S]*?<\/w:pPr>/)
+    const pPr = pPrMatch ? pPrMatch[0] : ''
+    
+    const escapedText = escapeXml(newText)
+    
+    return `${pStart}${pPr}<w:r><w:t>${escapedText}</w:t></w:r>${pEnd}`
+  })
+}
+
+function escapeXml(unsafe) {
+  return (unsafe || '').replace(/[<>&'"]/g, (c) => {
+    switch (c) {
+      case '<': return '&lt;';
+      case '>': return '&gt;';
+      case '&': return '&amp;';
+      case '\'': return '&apos;';
+      case '"': return '&quot;';
+      default: return c;
+    }
+  })
 }
 
 export { registerGeneradorHandlers }

@@ -17,7 +17,18 @@ CREATE TABLE IF NOT EXISTS empresa_perfil (
     email TEXT DEFAULT '',
     representante_legal TEXT DEFAULT '',
     cargo_representante TEXT DEFAULT '',
+    representante_cedula TEXT DEFAULT '',
     registro_mercantil TEXT DEFAULT '',
+    registro_numero TEXT DEFAULT '',
+    registro_tomo TEXT DEFAULT '',
+    registro_expediente TEXT DEFAULT '',
+    registro_folios TEXT DEFAULT '',
+    registro_fecha TEXT DEFAULT '',
+    registro_circunscripcion TEXT DEFAULT '',
+    modificaciones_estatutarias TEXT DEFAULT '',
+    contribuyente_especial TEXT DEFAULT '',
+    nil TEXT DEFAULT '',
+    afiliacion_patronal TEXT DEFAULT '',
     logo_path TEXT DEFAULT '',
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -64,33 +75,15 @@ INSERT OR IGNORE INTO entes_contratantes (id, nombre, rif, notas)
 VALUES (1, 'PDVSA VASSA', 'G-20000000-0', 'Cliente inicial de prueba con formatos estáticos y dinámicos');
 
 -- =============================================
--- BLOQUE 4: SECCIONES DE REQUISITOS (Agrupadores)
--- Ej: "SECCIÓN I - DOCUMENTOS LEGALES"
--- =============================================
-CREATE TABLE IF NOT EXISTS secciones_requisitos (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ente_id INTEGER NOT NULL REFERENCES entes_contratantes(id) ON DELETE CASCADE,
-    nombre TEXT NOT NULL,
-    descripcion TEXT DEFAULT '',
-    orden INTEGER DEFAULT 0
-);
-
-INSERT OR IGNORE INTO secciones_requisitos (id, ente_id, nombre, orden) 
-VALUES (1, 1, 'Legales y Financieros', 1);
-
-INSERT OR IGNORE INTO secciones_requisitos (id, ente_id, nombre, orden) 
-VALUES (2, 1, 'Técnicos', 2);
-
--- =============================================
--- BLOQUE 5: PLANTILLAS DE FORMATOS POR ENTE
+-- BLOQUE 4: PLANTILLAS DE FORMATOS GLOBALES
 -- =============================================
 CREATE TABLE IF NOT EXISTS plantillas_formatos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ente_id INTEGER NOT NULL REFERENCES entes_contratantes(id) ON DELETE CASCADE,
+    ente_id INTEGER REFERENCES entes_contratantes(id) ON DELETE CASCADE,
     codigo TEXT DEFAULT '',
     nombre TEXT NOT NULL,
     descripcion TEXT DEFAULT '',
-    tipo TEXT NOT NULL DEFAULT 'html',
+    tipo TEXT NOT NULL DEFAULT 'word',
     -- html | word | excel | estatico
     archivo_plantilla_path TEXT DEFAULT '',
     campos_json TEXT DEFAULT '[]',
@@ -100,23 +93,47 @@ CREATE TABLE IF NOT EXISTS plantillas_formatos (
 );
 
 -- =============================================
--- BLOQUE 6: REQUISITOS TIPO POR ENTE
--- La representación de la tabla de la Imagen 1
+-- BLOQUE 5: VARIABLES EXTRAÍDAS DE DOCX
 -- =============================================
-CREATE TABLE IF NOT EXISTS requisitos_tipo (
+CREATE TABLE IF NOT EXISTS variables_plantilla (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ente_id INTEGER NOT NULL REFERENCES entes_contratantes(id) ON DELETE CASCADE,
-    seccion_id INTEGER REFERENCES secciones_requisitos(id),
+    plantilla_id INTEGER NOT NULL REFERENCES plantillas_formatos(id) ON DELETE CASCADE,
+    nombre_variable TEXT NOT NULL,
+    descripcion TEXT DEFAULT ''
+);
+
+-- =============================================
+-- BLOQUE 5.5: MAPEOS DE VARIABLES A PLANTILLAS
+-- =============================================
+CREATE TABLE IF NOT EXISTS plantilla_mapeos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plantilla_id INTEGER NOT NULL REFERENCES plantillas_formatos(id) ON DELETE CASCADE,
+    identificador_clave TEXT NOT NULL,
+    etiqueta_celda TEXT NOT NULL,
+    tipo_mapeo TEXT NOT NULL
+);
+
+-- =============================================
+-- BLOQUE 6: REQUISITOS POR LICITACIÓN (Lista Plana)
+-- =============================================
+CREATE TABLE IF NOT EXISTS licitacion_requisitos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    licitacion_id INTEGER NOT NULL REFERENCES licitaciones(id) ON DELETE CASCADE,
     nombre TEXT NOT NULL,
     descripcion TEXT DEFAULT '',
-    condicion TEXT DEFAULT 'OBLIGATORIO',
-    -- OBLIGATORIO | CONDICIONAL | OPCIONAL
-    tipo_requisito TEXT DEFAULT 'documento',
-    -- documento | plantilla
-    documento_id INTEGER REFERENCES documentos_estaticos(id),
-    plantilla_id INTEGER REFERENCES plantillas_formatos(id),
-    orden INTEGER DEFAULT 0,
-    activo INTEGER DEFAULT 1
+    condicion TEXT DEFAULT 'OBLIGATORIO', -- OBLIGATORIO | CONDICIONAL | OPCIONAL
+    cumplido INTEGER DEFAULT 0,
+    orden INTEGER DEFAULT 0
+);
+
+-- =============================================
+-- BLOQUE 6.5: HISTORIAL DE RESPUESTAS A VARIABLES
+-- =============================================
+CREATE TABLE IF NOT EXISTS variable_respuestas_historial (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre_variable TEXT NOT NULL UNIQUE,
+    valor_variable TEXT,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 -- =============================================
@@ -134,6 +151,7 @@ CREATE TABLE IF NOT EXISTS licitaciones (
     carpeta_output_path TEXT DEFAULT '',
     pdf_unificado_path TEXT DEFAULT '',
     notas TEXT DEFAULT '',
+    numero_contratacion TEXT DEFAULT '',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -160,7 +178,7 @@ CREATE TABLE IF NOT EXISTS licitacion_items (
 -- ÍNDICES PARA PERFORMANCE
 -- =============================================
 CREATE INDEX IF NOT EXISTS idx_documentos_categoria ON documentos_estaticos(categoria);
-CREATE INDEX IF NOT EXISTS idx_requisitos_ente ON requisitos_tipo(ente_id);
-CREATE INDEX IF NOT EXISTS idx_plantillas_ente ON plantillas_formatos(ente_id);
+CREATE INDEX IF NOT EXISTS idx_variables_plantilla ON variables_plantilla(plantilla_id);
+CREATE INDEX IF NOT EXISTS idx_licitacion_requisitos ON licitacion_requisitos(licitacion_id);
 CREATE INDEX IF NOT EXISTS idx_licitaciones_estado ON licitaciones(estado);
 CREATE INDEX IF NOT EXISTS idx_items_licitacion ON licitacion_items(licitacion_id);

@@ -59,21 +59,19 @@ contextBridge.exposeInMainWorld('api', {
     create: (data) => ipcRenderer.invoke('plantillas:create', data),
     update: (id, data) => ipcRenderer.invoke('plantillas:update', id, data),
     delete: (id) => ipcRenderer.invoke('plantillas:delete', id),
+    getTags: (id) => ipcRenderer.invoke('plantillas:getTags', id),
+    getMappings: (id) => ipcRenderer.invoke('plantillas:getMappings', id),
+    getParagraphs: (id) => ipcRenderer.invoke('plantillas:getParagraphs', id),
+    copyToTemplates: (src, filename) => ipcRenderer.invoke('plantillas:copyToTemplates', src, filename),
   },
 
-  // --- Secciones y Requisitos ---
-  secciones: {
-    list: (enteId) => ipcRenderer.invoke('secciones:list', enteId),
-    create: (data) => ipcRenderer.invoke('secciones:create', data),
-    update: (id, data) => ipcRenderer.invoke('secciones:update', id, data),
-    delete: (id) => ipcRenderer.invoke('secciones:delete', id),
-  },
-  requisitos: {
-    list: (enteId) => ipcRenderer.invoke('requisitos:list', enteId),
-    create: (data) => ipcRenderer.invoke('requisitos:create', data),
-    update: (id, data) => ipcRenderer.invoke('requisitos:update', id, data),
-    delete: (id) => ipcRenderer.invoke('requisitos:delete', id),
-    reorder: (items) => ipcRenderer.invoke('requisitos:reorder', items),
+  // --- Requisitos de Licitación ---
+  licitacionRequisitos: {
+    list: (licitacionId) => ipcRenderer.invoke('licitacion-requisitos:list', licitacionId),
+    create: (data) => ipcRenderer.invoke('licitacion-requisitos:create', data),
+    update: (id, data) => ipcRenderer.invoke('licitacion-requisitos:update', id, data),
+    delete: (id) => ipcRenderer.invoke('licitacion-requisitos:delete', id),
+    toggle: (id) => ipcRenderer.invoke('licitacion-requisitos:toggle', id),
   },
 
   // --- Licitaciones ---
@@ -92,6 +90,8 @@ contextBridge.exposeInMainWorld('api', {
   // --- Generador ---
   generador: {
     run: (licitacionId) => ipcRenderer.invoke('generador:run', licitacionId),
+    mapping: (plantillaIds) => ipcRenderer.invoke('generador:mapping', plantillaIds),
+    zip: (licitacionId) => ipcRenderer.invoke('generador:zip', licitacionId),
     onProgress: (callback) => {
       ipcRenderer.on('generador:progress', (_, data) => callback(data))
       return () => ipcRenderer.removeAllListeners('generador:progress')

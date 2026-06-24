@@ -78,7 +78,7 @@ export async function renderLicitaciones(container) {
             <tr>
               <th>Nombre del Proceso</th>
               <th>Ente Contratante</th>
-              <th>Fecha Entrega</th>
+              <th>Charla Aclaratoria</th>
               <th>Estado</th>
               <th>Items</th>
               <th style="text-align:right">Acciones</th>

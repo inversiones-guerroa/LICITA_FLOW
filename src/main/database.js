@@ -26,6 +26,9 @@ async function initDatabase(dbPath) {
     fs.writeFileSync(dbPath, buffer)
   }
 
+  // Run migrations on existing DB
+  runMigrations(db)
+
   // Run schema
   const schemaPath = path.join(__dirname, '../../database/schema.sql')
   let schema
@@ -43,6 +46,137 @@ async function initDatabase(dbPath) {
   // Wrap db in a synchronous-like API compatible with our IPC handlers
   // sql.js uses a different API than better-sqlite3, so we adapt it
   return createAdapter(db, save)
+}
+
+function runMigrations(sqlDb) {
+  // 1. Agregar columnas nuevas a empresa_perfil si faltan
+  const columnsToAdd = [
+    ['representante_cedula', "TEXT DEFAULT ''"],
+    ['representante_nacionalidad', "TEXT DEFAULT ''"],
+    ['representante_estado_civil', "TEXT DEFAULT ''"],
+    ['representante_profesion', "TEXT DEFAULT ''"],
+    ['representante_domicilio', "TEXT DEFAULT ''"],
+    ['representante_apellidos', "TEXT DEFAULT ''"],
+    ['registro_numero', "TEXT DEFAULT ''"],
+    ['registro_tomo', "TEXT DEFAULT ''"],
+    ['registro_expediente', "TEXT DEFAULT ''"],
+    ['registro_folios', "TEXT DEFAULT ''"],
+    ['registro_fecha', "TEXT DEFAULT ''"],
+    ['registro_circunscripcion', "TEXT DEFAULT ''"],
+    ['registro_clausula', "TEXT DEFAULT ''"],
+    ['modificaciones_estatutarias', "TEXT DEFAULT ''"],
+    ['contribuyente_especial', "TEXT DEFAULT ''"],
+    ['nil', "TEXT DEFAULT ''"],
+    ['afiliacion_patronal', "TEXT DEFAULT ''"],
+    ['hoja_membretada_path', "TEXT DEFAULT ''"]
+  ]
+
+  const empresaCols = []
+  try {
+    const stmt = sqlDb.prepare("PRAGMA table_info(empresa_perfil)")
+    while (stmt.step()) {
+      empresaCols.push(stmt.getAsObject().name)
+    }
+    stmt.free()
+  } catch (e) {
+    // Tabla no existe aún
+  }
+
+  columnsToAdd.forEach(([name, def]) => {
+    if (empresaCols.length > 0 && !empresaCols.includes(name)) {
+      console.log(`[DB Migration] Añadiendo columna ${name} a empresa_perfil...`)
+      try {
+        sqlDb.run(`ALTER TABLE empresa_perfil ADD COLUMN ${name} ${def}`)
+      } catch (err) {
+        console.error(`Error añadiendo columna ${name} a empresa_perfil:`, err)
+      }
+    }
+  })
+
+  // 2. Asegurar que plantillas_formatos tenga la columna ente_id
+  let hasEnteId = false
+  try {
+    const stmt = sqlDb.prepare("PRAGMA table_info(plantillas_formatos)")
+    while (stmt.step()) {
+      if (stmt.getAsObject().name === 'ente_id') {
+        hasEnteId = true
+      }
+    }
+    stmt.free()
+  } catch (e) {
+    // Tabla no existe aún
+  }
+
+  if (!hasEnteId && empresaCols.length > 0) { // Si la tabla existe pero le falta la columna
+    console.log('[DB Migration] Añadiendo columna ente_id a plantillas_formatos...')
+    try {
+      sqlDb.run("ALTER TABLE plantillas_formatos ADD COLUMN ente_id INTEGER REFERENCES entes_contratantes(id) ON DELETE CASCADE")
+    } catch (err) {
+      console.error('[DB Migration] Error añadiendo ente_id a plantillas_formatos:', err)
+    }
+  }
+
+  // Eliminar tablas obsoletas
+  console.log('[DB Migration] Limpiando tablas de requisitos locales...')
+  try {
+    sqlDb.run('DROP TABLE IF EXISTS requisitos_tipo')
+    sqlDb.run('DROP TABLE IF EXISTS secciones_requisitos')
+  } catch (err) {
+    // Ignorar si no existen
+  }
+
+  // Agregar columna numero_contratacion a licitaciones si falta
+  let licitacionCols = []
+  try {
+    const stmt = sqlDb.prepare("PRAGMA table_info(licitaciones)")
+    while (stmt.step()) {
+      licitacionCols.push(stmt.getAsObject().name)
+    }
+    stmt.free()
+  } catch (e) {}
+
+  if (licitacionCols.length > 0 && !licitacionCols.includes('numero_contratacion')) {
+    console.log('[DB Migration] Añadiendo columna numero_contratacion a licitaciones...')
+    try {
+      sqlDb.run("ALTER TABLE licitaciones ADD COLUMN numero_contratacion TEXT DEFAULT ''")
+    } catch (err) {
+      console.error('[DB Migration] Error añadiendo numero_contratacion a licitaciones:', err)
+    }
+  }
+
+  // 3. Crear tablas nuevas si no existen en bases de datos viejas
+  const tablesToEnsure = [
+    `CREATE TABLE IF NOT EXISTS plantilla_mapeos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plantilla_id INTEGER NOT NULL REFERENCES plantillas_formatos(id) ON DELETE CASCADE,
+      identificador_clave TEXT NOT NULL,
+      etiqueta_celda TEXT NOT NULL,
+      tipo_mapeo TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS variable_respuestas_historial (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nombre_variable TEXT NOT NULL UNIQUE,
+      valor_variable TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`,
+    `CREATE TABLE IF NOT EXISTS licitacion_requisitos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      licitacion_id INTEGER NOT NULL REFERENCES licitaciones(id) ON DELETE CASCADE,
+      nombre TEXT NOT NULL,
+      descripcion TEXT DEFAULT '',
+      condicion TEXT DEFAULT 'OBLIGATORIO',
+      cumplido INTEGER DEFAULT 0,
+      orden INTEGER DEFAULT 0
+    )`
+  ]
+
+  tablesToEnsure.forEach(stmt => {
+    try {
+      sqlDb.run(stmt)
+    } catch (err) {
+      console.warn('[DB Migration] Tabla ya existe o error benigno:', String(err.message || err).slice(0, 80))
+    }
+  })
 }
 
 /** Ejecuta el schema SQL sentencia por sentencia (sql.js no admite múltiples en un solo run). */
@@ -155,8 +289,25 @@ function getEmbeddedSchema() {
       email TEXT DEFAULT '',
       representante_legal TEXT DEFAULT '',
       cargo_representante TEXT DEFAULT '',
+      representante_cedula TEXT DEFAULT '',
+      representante_nacionalidad TEXT DEFAULT '',
+      representante_estado_civil TEXT DEFAULT '',
+      representante_profesion TEXT DEFAULT '',
+      representante_domicilio TEXT DEFAULT '',
       registro_mercantil TEXT DEFAULT '',
+      registro_numero TEXT DEFAULT '',
+      registro_tomo TEXT DEFAULT '',
+      registro_expediente TEXT DEFAULT '',
+      registro_folios TEXT DEFAULT '',
+      registro_fecha TEXT DEFAULT '',
+      registro_circunscripcion TEXT DEFAULT '',
+      registro_clausula TEXT DEFAULT '',
+      modificaciones_estatutarias TEXT DEFAULT '',
+      contribuyente_especial TEXT DEFAULT '',
+      nil TEXT DEFAULT '',
+      afiliacion_patronal TEXT DEFAULT '',
       logo_path TEXT DEFAULT '',
+      hoja_membretada_path TEXT DEFAULT '',
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
     INSERT OR IGNORE INTO empresa_perfil (id) VALUES (1);
@@ -187,67 +338,61 @@ function getEmbeddedSchema() {
       activo INTEGER DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
-    INSERT OR IGNORE INTO entes_contratantes (id, nombre, rif, notas) 
-    VALUES (1, 'PDVSA VASSA', 'G-20000000-0', 'Cliente inicial de prueba con formatos estáticos y dinámicos');
-
-    CREATE TABLE IF NOT EXISTS secciones_requisitos (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      ente_id INTEGER NOT NULL,
-      nombre TEXT NOT NULL,
-      descripcion TEXT DEFAULT '',
-      orden INTEGER DEFAULT 0
-    );
-    INSERT OR IGNORE INTO secciones_requisitos (id, ente_id, nombre, orden) 
-    VALUES (1, 1, 'Legales y Financieros', 1);
-    
-    INSERT OR IGNORE INTO secciones_requisitos (id, ente_id, nombre, orden) 
-    VALUES (2, 1, 'Técnicos', 2);
 
     CREATE TABLE IF NOT EXISTS plantillas_formatos (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      ente_id INTEGER NOT NULL,
+      ente_id INTEGER REFERENCES entes_contratantes(id) ON DELETE CASCADE,
       codigo TEXT DEFAULT '',
       nombre TEXT NOT NULL,
       descripcion TEXT DEFAULT '',
-      tipo TEXT NOT NULL DEFAULT 'html',
+      tipo TEXT NOT NULL DEFAULT 'word',
       archivo_plantilla_path TEXT DEFAULT '',
       campos_json TEXT DEFAULT '[]',
       activo INTEGER DEFAULT 1,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
-    CREATE TABLE IF NOT EXISTS requisitos_tipo (
+    CREATE TABLE IF NOT EXISTS variables_plantilla (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      ente_id INTEGER NOT NULL,
-      seccion_id INTEGER,
-      nombre TEXT NOT NULL,
-      descripcion TEXT DEFAULT '',
-      condicion TEXT DEFAULT 'OBLIGATORIO',
-      tipo_requisito TEXT DEFAULT 'documento',
-      documento_id INTEGER,
-      plantilla_id INTEGER,
-      orden INTEGER DEFAULT 0,
-      activo INTEGER DEFAULT 1
+      plantilla_id INTEGER NOT NULL REFERENCES plantillas_formatos(id) ON DELETE CASCADE,
+      nombre_variable TEXT NOT NULL,
+      descripcion TEXT DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS plantilla_mapeos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      plantilla_id INTEGER NOT NULL REFERENCES plantillas_formatos(id) ON DELETE CASCADE,
+      identificador_clave TEXT NOT NULL,
+      etiqueta_celda TEXT NOT NULL,
+      tipo_mapeo TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS variable_respuestas_historial (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      nombre_variable TEXT NOT NULL UNIQUE,
+      valor_variable TEXT,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE TABLE IF NOT EXISTS licitaciones (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       nombre TEXT NOT NULL,
       descripcion TEXT DEFAULT '',
-      ente_id INTEGER NOT NULL,
+      ente_id INTEGER NOT NULL REFERENCES entes_contratantes(id),
       fecha_inicio DATE,
       fecha_entrega DATE,
       estado TEXT DEFAULT 'en_proceso',
       carpeta_output_path TEXT DEFAULT '',
       pdf_unificado_path TEXT DEFAULT '',
       notas TEXT DEFAULT '',
+      numero_contratacion TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE TABLE IF NOT EXISTS licitacion_items (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      licitacion_id INTEGER NOT NULL,
+      licitacion_id INTEGER NOT NULL REFERENCES licitaciones(id) ON DELETE CASCADE,
       tipo TEXT NOT NULL,
       referencia_id INTEGER NOT NULL,
       nombre TEXT NOT NULL,
@@ -256,6 +401,16 @@ function getEmbeddedSchema() {
       datos_json TEXT DEFAULT '{}',
       archivo_generado_path TEXT DEFAULT '',
       generado INTEGER DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS licitacion_requisitos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      licitacion_id INTEGER NOT NULL REFERENCES licitaciones(id) ON DELETE CASCADE,
+      nombre TEXT NOT NULL,
+      descripcion TEXT DEFAULT '',
+      condicion TEXT DEFAULT 'OBLIGATORIO',
+      cumplido INTEGER DEFAULT 0,
+      orden INTEGER DEFAULT 0
     );
   `
 }

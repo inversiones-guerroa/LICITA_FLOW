@@ -13,7 +13,7 @@ import { registerEmpresaHandlers } from './ipc/empresa.js'
 import { registerDocumentosHandlers } from './ipc/documentos.js'
 import { registerEntesHandlers } from './ipc/entes.js'
 import { registerPlantillasHandlers } from './ipc/plantillas.js'
-import { registerRequisitosHandlers } from './ipc/requisitos.js'
+import { registerLicitacionRequisitosHandlers } from './ipc/licitacionRequisitos.js'
 import { registerLicitacionesHandlers } from './ipc/licitaciones.js'
 import { registerGeneradorHandlers } from './ipc/generador.js'
 import { registerPreviewHandlers } from './ipc/preview.js'
@@ -87,7 +87,7 @@ app.whenReady().then(async () => {
   registerDocumentosHandlers(context)
   registerEntesHandlers(context)
   registerPlantillasHandlers(context)
-  registerRequisitosHandlers(context)
+  registerLicitacionRequisitosHandlers(context)
   registerLicitacionesHandlers(context)
   registerGeneradorHandlers(context)
   registerPreviewHandlers(context)
